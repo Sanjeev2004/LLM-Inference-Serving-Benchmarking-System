@@ -1,0 +1,54 @@
+# ==============================================================================
+# requirements.txt — LLM Inference Benchmarking System
+#
+# IMPORTANT — install PyTorch CUDA wheel FIRST (not listed here):
+#   pip install torch==2.3.1 --index-url https://download.pytorch.org/whl/cu121
+#
+# Then install vLLM (complex CUDA deps, best installed separately):
+#   pip install vllm==0.5.4
+#
+# Then:
+#   pip install -r requirements.txt
+# ==============================================================================
+
+# Core ML
+torch>=2.3.0
+transformers>=4.44.0
+tokenizers>=0.19.0
+accelerate>=0.33.0
+
+# Inference server (install separately — see above)
+# vllm>=0.5.0,<0.7.0
+
+# Async HTTP
+httpx[http2]>=0.27.0
+aiohttp>=3.10.0
+
+# Data / serialization
+pandas>=2.2.0
+numpy>=1.26.0
+pydantic>=2.8.0
+pyyaml>=6.0.2
+pyarrow>=16.0.0
+
+# Visualization
+matplotlib>=3.9.0
+seaborn>=0.13.0
+
+# GPU monitoring
+pynvml>=11.5.0
+
+# Utilities
+psutil>=6.0.0
+rich>=13.7.0
+typer>=0.12.0
+python-dotenv>=1.0.0
+
+# Testing
+pytest>=8.3.0
+pytest-asyncio>=0.23.0
+pytest-mock>=3.14.0
+respx>=0.21.0
+
+# Dev / linting
+ruff>=0.5.0

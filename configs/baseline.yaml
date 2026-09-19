@@ -1,0 +1,23 @@
+experiment_name: baseline
+description: >
+  Single-concurrency baseline. Establishes minimum uncontested latency.
+  All other experiments hold these values constant except the variable under study.
+
+model: "facebook/opt-125m"
+dtype: "float16"
+max_model_len: 2048
+gpu_memory_utilization: 0.85
+
+num_requests: 50
+concurrency: 1
+request_rate: null        # null = max rate (back-to-back)
+input_tokens: 128
+output_tokens: 128
+random_seed: 42
+
+request_timeout_sec: 120
+server_ready_timeout_sec: 300
+gpu_poll_interval_sec: 0.5
+
+output_dir: "results/raw"
+experiment_tag: "baseline"

@@ -1,0 +1,52 @@
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.so
+*.egg
+*.egg-info/
+dist/
+build/
+.eggs/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+*.coverage
+.coverage
+htmlcov/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Secrets
+.env
+*.env
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDEs
+.vscode/
+.idea/
+
+# Raw benchmark results (gitignored — too large, reproducible from experiments)
+results/raw/*.json
+results/raw/*.csv
+results/processed/*.json
+results/processed/*.csv
+
+# Model weights (never commit)
+*.bin
+*.safetensors
+*.gguf
+*.pt
+*.ckpt
+models/
+hf_cache/
+
+# Logs
+*.log
+logs/

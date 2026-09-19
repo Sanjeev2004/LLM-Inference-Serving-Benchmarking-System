@@ -1,0 +1,49 @@
+experiment_name: quantization_comparison
+description: >
+  Compare fp16 baseline vs quantized configs.
+  Hypothesis: quantization reduces VRAM; latency impact depends on hardware.
+  Quality sanity prompts are included for human inspection — NOT automated pass/fail.
+
+configurations:
+  - name: "baseline_fp16"
+    model: "facebook/opt-125m"
+    dtype: "float16"
+    quantization: null
+    max_model_len: 2048
+    gpu_memory_utilization: 0.85
+
+  # bitsandbytes INT8 — requires GPU compute capability >= 7.5
+  # Will be skipped automatically if unsupported.
+  - name: "bnb_int8"
+    model: "facebook/opt-125m"
+    dtype: "float16"
+    quantization: "bitsandbytes"
+    max_model_len: 2048
+    gpu_memory_utilization: 0.85
+
+  # AWQ example — uncomment and set a real AWQ checkpoint if available
+  # - name: "awq_example"
+  #   model: "<your-awq-model>"
+  #   dtype: "float16"
+  #   quantization: "awq"
+  #   max_model_len: 2048
+  #   gpu_memory_utilization: 0.85
+
+num_requests: 100
+concurrency: 4
+input_tokens: 128
+output_tokens: 128
+random_seed: 42
+request_rate: null
+
+quality_prompts:
+  - "What is the capital of France?"
+  - "Explain photosynthesis in one sentence."
+  - "The quick brown fox jumps over the"
+
+request_timeout_sec: 180
+server_ready_timeout_sec: 360
+gpu_poll_interval_sec: 0.5
+
+output_dir: "results/raw"
+experiment_tag: "quantization"
