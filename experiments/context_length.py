@@ -44,32 +44,40 @@ import logging
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
 
 import typer
 import yaml
 from rich.console import Console
 from rich.table import Table
 
-from benchmark.run_benchmark import run_benchmark_async, _save_results, _make_output_path
-from benchmark.metrics import BenchmarkSummary
+from benchmark.metrics import BenchmarkSummary, format_metric
+from benchmark.run_benchmark import _make_output_path, _save_results, run_benchmark_async
 from server.server_config import get_environment_info
 
 app = typer.Typer(add_completion=False)
 console = Console()
 logger = logging.getLogger(__name__)
-logging.basicConfig(level=logging.INFO, stream=sys.stderr,
-                    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
+logging.basicConfig(
+    level=logging.INFO,
+    stream=sys.stderr,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+)
 
 
 @app.command()
 def main(
     config: Path = typer.Option(
-        "configs/context_length.yaml", "--config", "-c",
+        "configs/context_length.yaml",
+        "--config",
+        "-c",
         exists=True,
     ),
-    server_url: str = typer.Option("http://localhost:8000", "--server-url"),
-    output_dir: Optional[str] = typer.Option(None, "--output-dir"),
+    server_url: str | None = typer.Option(
+        None,
+        "--server-url",
+        help="vLLM server base URL. Defaults to $SERVER_URL or http://localhost:<port>.",
+    ),
+    output_dir: str | None = typer.Option(None, "--output-dir"),
 ) -> None:
     """
     Run the context length sweep experiment.
@@ -101,7 +109,7 @@ def main(
         console.print("[red]No valid input_token_levels after safety check. Aborting.[/red]")
         raise typer.Exit(1)
 
-    console.print(f"\n[bold cyan]Experiment: Context Length Sweep[/bold cyan]")
+    console.print("\n[bold cyan]Experiment: Context Length Sweep[/bold cyan]")
     console.print(f"Input token levels: {safe_levels}")
     console.print(f"Output tokens (fixed): {output_tokens}")
     console.print(f"Concurrency (fixed): {cfg.get('concurrency', 4)}\n")
@@ -129,11 +137,10 @@ def main(
 
         console.print(
             f"  [green]Done[/green] in={input_tokens}: "
-            f"TTFT={summary.ttft_mean_ms:.1f}ms | "
-            f"E2E={summary.e2e_mean_ms:.1f}ms | "
-            f"VRAM peak={summary.vram_peak_gb:.2f}GB"
-            if summary.ttft_mean_ms is not None
-            else f"  [red]Failed[/red] in={input_tokens}: {summary.n_failed} failures"
+            f"TTFT={format_metric(summary.ttft_mean_ms)} ms | "
+            f"E2E={format_metric(summary.e2e_mean_ms)} ms | "
+            f"VRAM peak={format_metric(summary.vram_peak_gb, 2)} GB | "
+            f"failed={summary.n_failed}"
         )
 
     _print_comparison_table(summaries, safe_levels)
@@ -142,13 +149,21 @@ def main(
 
 def _print_comparison_table(summaries: list[BenchmarkSummary], levels: list[int]) -> None:
     table = Table(title="Context Length Sweep — Summary", header_style="bold magenta")
-    for col in ["Input Tokens", "TTFT mean (ms)", "TTFT p95 (ms)", "E2E mean (ms)",
-                "Throughput (req/s)", "Peak VRAM (GB)", "Failed"]:
+    for col in [
+        "Input Tokens",
+        "TTFT mean (ms)",
+        "TTFT p95 (ms)",
+        "E2E mean (ms)",
+        "Throughput (req/s)",
+        "Peak VRAM (GB)",
+        "Failed",
+    ]:
         table.add_column(col, justify="right")
 
-    def _f(v, dec=1): return f"{v:.{dec}f}" if v is not None else "N/A"
+    def _f(v, dec=1):
+        return f"{v:.{dec}f}" if v is not None else "N/A"
 
-    for n, s in zip(levels, summaries):
+    for n, s in zip(levels, summaries, strict=True):
         table.add_row(
             str(n),
             _f(s.ttft_mean_ms),
@@ -163,6 +178,7 @@ def _print_comparison_table(summaries: list[BenchmarkSummary], levels: list[int]
 
 def _save_processed_csv(summaries, out_dir, tag):
     import pandas as pd
+
     rows = [s.to_dict() for s in summaries]
     df = pd.DataFrame(rows)
     proc_dir = Path(out_dir).parent / "processed"

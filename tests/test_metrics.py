@@ -14,22 +14,19 @@ Test strategy:
 
 from __future__ import annotations
 
-import math
 import pytest
 
 from benchmark.metrics import (
-    BenchmarkSummary,
     MetricsAggregator,
     RequestResult,
 )
-
 
 # ---------------------------------------------------------------------------
 # RequestResult — derived metric tests
 # ---------------------------------------------------------------------------
 
-class TestRequestResultMetrics:
 
+class TestRequestResultMetrics:
     def _make_result(
         self,
         t_start=0.0,
@@ -111,8 +108,15 @@ class TestRequestResultMetrics:
             t_start=0.0, t_first_token=0.1, t_end=0.5, n_output_tokens=3, success=True
         )
         d = r.to_dict()
-        required = ["request_id", "success", "ttft_ms", "tpot_ms", "e2e_latency_ms",
-                    "n_output_tokens", "n_prompt_tokens"]
+        required = [
+            "request_id",
+            "success",
+            "ttft_ms",
+            "tpot_ms",
+            "e2e_latency_ms",
+            "n_output_tokens",
+            "n_prompt_tokens",
+        ]
         for key in required:
             assert key in d, f"Missing key: {key}"
 
@@ -132,6 +136,7 @@ class TestRequestResultMetrics:
 # ---------------------------------------------------------------------------
 # MetricsAggregator tests
 # ---------------------------------------------------------------------------
+
 
 def _make_successful_result(
     req_id: str,
@@ -154,7 +159,6 @@ def _make_successful_result(
 
 
 class TestMetricsAggregator:
-
     def test_zero_results(self):
         agg = MetricsAggregator()
         summary = agg.aggregate([], wall_time_sec=10.0)
@@ -179,8 +183,7 @@ class TestMetricsAggregator:
     def test_throughput_calculation(self):
         """requests_per_sec = n_successful / wall_time"""
         results = [
-            _make_successful_result(f"req_{i}", ttft_sec=0.1, tpot_sec=0.05)
-            for i in range(10)
+            _make_successful_result(f"req_{i}", ttft_sec=0.1, tpot_sec=0.05) for i in range(10)
         ]
         agg = MetricsAggregator()
         summary = agg.aggregate(results, wall_time_sec=2.0)
@@ -215,6 +218,7 @@ class TestMetricsAggregator:
         assert summary.ttft_p50_ms == pytest.approx(300.0, abs=1.0)
         # p95 of [100, 200, 300, 400, 500] via numpy linear interpolation
         import numpy as np
+
         expected_p95 = float(np.percentile([100, 200, 300, 400, 500], 95))
         assert summary.ttft_p95_ms == pytest.approx(expected_p95, abs=1e-4)
 
@@ -261,9 +265,25 @@ class TestMetricsAggregator:
         assert summary.model == "facebook/opt-125m"
         assert summary.concurrency == 4
 
+    def test_timeouts_are_counted_and_excluded_from_latency(self):
+        ok = _make_successful_result("ok", ttft_sec=0.1, tpot_sec=0.05)
+        timed = RequestResult(request_id="timed_out")
+        timed.t_start = 0.0
+        timed.t_end = 1.0
+        timed.success = False
+        timed.timed_out = True
+        timed.error_message = "Timeout after 1s"
+
+        summary = MetricsAggregator().aggregate([ok, timed], wall_time_sec=2.0)
+        assert summary.n_successful == 1
+        assert summary.n_failed == 1
+        assert summary.n_timeout == 1
+        assert summary.ttft_mean_ms == pytest.approx(100.0, abs=1e-4)
+
     def test_summary_to_dict_serializable(self):
         """BenchmarkSummary.to_dict() must produce a JSON-serializable dict."""
         import json
+
         r = _make_successful_result("req_0", ttft_sec=0.1, tpot_sec=0.05)
         agg = MetricsAggregator()
         summary = agg.aggregate([r], wall_time_sec=1.0)

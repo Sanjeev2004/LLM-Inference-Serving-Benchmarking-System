@@ -30,21 +30,21 @@ import asyncio
 import json
 import logging
 import sys
-import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
 
 import typer
 import yaml
+from dotenv import load_dotenv
 from rich.console import Console
 from rich.table import Table
 
 from benchmark.client import BenchmarkClient
 from benchmark.metrics import BenchmarkSummary, MetricsAggregator, RequestResult
+from benchmark.preflight import preflight, resolve_server_url
 from benchmark.workload import WorkloadConfig, WorkloadGenerator
 from profiling.gpu_monitor import GpuMonitor
-from server.server_config import ServerConfig, get_environment_info
+from server.server_config import get_environment_info
 
 app = typer.Typer(
     name="llm-bench",
@@ -63,6 +63,7 @@ logger = logging.getLogger("llm_bench")
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
 
 def _load_config(path: Path) -> dict:
     with open(path) as f:
@@ -144,11 +145,12 @@ def _save_results(
 # Core benchmark function (async)
 # ---------------------------------------------------------------------------
 
+
 async def run_benchmark_async(
     config: dict,
-    concurrency_override: Optional[int] = None,
-    num_requests_override: Optional[int] = None,
-    server_url_override: Optional[str] = None,
+    concurrency_override: int | None = None,
+    num_requests_override: int | None = None,
+    server_url_override: str | None = None,
 ) -> tuple[BenchmarkSummary, list[RequestResult]]:
     """
     Run one complete benchmark:
@@ -160,6 +162,8 @@ async def run_benchmark_async(
       6. Aggregate results.
       7. Return summary + per-request results.
     """
+    load_dotenv()
+
     # -- Resolve configuration --
     concurrency = concurrency_override or config.get("concurrency", 1)
     num_requests = num_requests_override or config.get("num_requests", 50)
@@ -167,33 +171,46 @@ async def run_benchmark_async(
     output_tokens = config.get("output_tokens", 128)
     random_seed = config.get("random_seed", 42)
     timeout = config.get("request_timeout_sec", 120.0)
-    server_url = server_url_override or f"http://localhost:{config.get('port', 8000)}"
+    temperature = float(config.get("temperature", 0.0))
+    server_url = resolve_server_url(config, server_url_override)
     model = config.get("model", "facebook/opt-125m")
     dtype = config.get("dtype", "float16")
     tag = config.get("experiment_tag", "benchmark")
     gpu_poll = config.get("gpu_poll_interval_sec", 0.5)
     server_ready_timeout = config.get("server_ready_timeout_sec", 300.0)
 
+    if config.get("request_rate") is not None:
+        logger.warning(
+            "request_rate=%s is not applied. The client sends at the maximum rate.",
+            config.get("request_rate"),
+        )
+
     # -- Server health check --
     client = BenchmarkClient(
         base_url=server_url,
         concurrency=concurrency,
         timeout=timeout,
+        model=model,
+        temperature=temperature,
     )
     console.print(f"[cyan]Waiting for server at {server_url}...[/cyan]")
     ready = await client.wait_for_server(server_url, timeout_sec=server_ready_timeout)
     if not ready:
-        console.print("[red]Server did not become healthy. Aborting.[/red]")
-        sys.exit(1)
+        raise RuntimeError(
+            f"Server at {server_url} did not become healthy within {server_ready_timeout}s"
+        )
     console.print("[green]Server is ready.[/green]")
 
     # -- Workload --
+    shared_prefix, shared_prefix_ratio = _shared_prefix(config, random_seed)
     wl_config = WorkloadConfig(
         num_requests=num_requests,
         input_tokens=input_tokens,
         output_tokens=output_tokens,
         random_seed=random_seed,
         stream=True,
+        shared_prefix=shared_prefix,
+        shared_prefix_ratio=shared_prefix_ratio,
     )
     generator = WorkloadGenerator(wl_config)
     requests = generator.generate()
@@ -207,9 +224,7 @@ async def run_benchmark_async(
     gpu_monitor.start()
 
     # -- Run benchmark --
-    console.print(
-        f"[cyan]Sending {num_requests} requests at concurrency={concurrency}...[/cyan]"
-    )
+    console.print(f"[cyan]Sending {num_requests} requests at concurrency={concurrency}...[/cyan]")
 
     completed = 0
 
@@ -254,34 +269,61 @@ async def run_benchmark_async(
     return summary, results
 
 
+def _shared_prefix(config: dict, random_seed: int) -> tuple[str | None, float]:
+    """Build the optional shared prefix described by the experiment config."""
+    ratio = float(config.get("shared_prefix_ratio") or 0.0)
+    prefix = config.get("shared_prefix")
+    prefix_tokens = config.get("shared_prefix_tokens")
+    if not prefix and prefix_tokens and ratio > 0:
+        prefix = WorkloadGenerator.make_shared_prefix(
+            approx_tokens=int(prefix_tokens),
+            seed=int(config.get("random_seed", random_seed)),
+        )
+    if not prefix or ratio <= 0:
+        return None, 0.0
+    return str(prefix), ratio
+
+
 # ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
 
+
 @app.command()
 def main(
     config: Path = typer.Option(
-        ..., "--config", "-c",
+        ...,
+        "--config",
+        "-c",
         help="Path to experiment YAML config file.",
         exists=True,
         file_okay=True,
         dir_okay=False,
     ),
-    concurrency: Optional[int] = typer.Option(
-        None, "--concurrency",
+    concurrency: int | None = typer.Option(
+        None,
+        "--concurrency",
         help="Override concurrency level from config.",
     ),
-    num_requests: Optional[int] = typer.Option(
-        None, "--num-requests",
+    num_requests: int | None = typer.Option(
+        None,
+        "--num-requests",
         help="Override number of requests from config.",
     ),
-    server_url: Optional[str] = typer.Option(
-        None, "--server-url",
+    server_url: str | None = typer.Option(
+        None,
+        "--server-url",
         help="Override server URL (default: http://localhost:8000).",
     ),
-    output_dir: Optional[str] = typer.Option(
-        None, "--output-dir",
+    output_dir: str | None = typer.Option(
+        None,
+        "--output-dir",
         help="Override output directory from config.",
+    ),
+    dry_run: bool = typer.Option(
+        False,
+        "--dry-run",
+        help="Validate the config and print an analytical memory estimate. Does not contact the server.",
     ),
 ) -> None:
     """
@@ -289,8 +331,19 @@ def main(
 
     The server must already be running before invoking this command.
     See server/launch_vllm.sh to start the server.
+
+    Pass --dry-run to validate the config without a server or a GPU.
     """
+    load_dotenv()
     cfg = _load_config(config)
+
+    if dry_run:
+        report = preflight(cfg, server_url=resolve_server_url(cfg, server_url))
+        console.print(report.render())
+        if not report.ok:
+            raise typer.Exit(code=1)
+        return
+
     env_info = get_environment_info()
 
     console.print("\n[bold]LLM Inference Benchmark[/bold]")
@@ -300,14 +353,18 @@ def main(
     console.print(f"vLLM:       {env_info.get('vllm_version', 'N/A')}")
     console.print()
 
-    summary, results = asyncio.run(
-        run_benchmark_async(
-            config=cfg,
-            concurrency_override=concurrency,
-            num_requests_override=num_requests,
-            server_url_override=server_url,
+    try:
+        summary, results = asyncio.run(
+            run_benchmark_async(
+                config=cfg,
+                concurrency_override=concurrency,
+                num_requests_override=num_requests,
+                server_url_override=server_url,
+            )
         )
-    )
+    except RuntimeError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=1) from exc
 
     _print_summary(summary)
 

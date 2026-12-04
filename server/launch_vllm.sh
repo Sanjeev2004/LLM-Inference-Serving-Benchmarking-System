@@ -6,18 +6,29 @@
 #
 # Usage:
 #   bash server/launch_vllm.sh [--model MODEL] [--dtype DTYPE] [--port PORT]
+#   ENABLE_PREFIX_CACHING=true bash server/launch_vllm.sh
 #
 # All arguments are optional and override the defaults below.
-# The script logs startup to stdout and waits until the health endpoint
-# returns HTTP 200 before printing "SERVER READY".
+# The process stays in the foreground. vLLM logs its own readiness; this
+# script does not poll /health.
+#
+# A .env file in the repository root is sourced when present. Do not commit it.
 #
 # Requirements:
 #   - vLLM installed in the active Python environment
-#   - NVIDIA GPU with CUDA >= 12.1
+#   - NVIDIA GPU with a driver that matches the installed CUDA build
 #   - HF_HOME set if you want a non-default model cache location
 # ==============================================================================
 
 set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if [[ -f "${ROOT}/.env" ]]; then
+  set -a
+  # shellcheck disable=SC1091
+  source "${ROOT}/.env"
+  set +a
+fi
 
 # ---------------------------------------------------------------------------
 # Defaults (override via CLI args or environment variables)
@@ -29,6 +40,7 @@ GPU_MEM_UTIL="${GPU_MEM_UTIL:-0.85}"
 HOST="${HOST:-0.0.0.0}"
 PORT="${PORT:-8000}"
 QUANTIZATION="${QUANTIZATION:-}"    # empty = no quantization
+ENABLE_PREFIX_CACHING="${ENABLE_PREFIX_CACHING:-false}"
 
 # ---------------------------------------------------------------------------
 # Parse CLI overrides
@@ -39,8 +51,10 @@ while [[ $# -gt 0 ]]; do
     --dtype)          DTYPE="$2";         shift 2 ;;
     --max-model-len)  MAX_MODEL_LEN="$2"; shift 2 ;;
     --gpu-mem-util)   GPU_MEM_UTIL="$2";  shift 2 ;;
+    --host)           HOST="$2";          shift 2 ;;
     --port)           PORT="$2";          shift 2 ;;
     --quantization)   QUANTIZATION="$2";  shift 2 ;;
+    --enable-prefix-caching) ENABLE_PREFIX_CACHING=true; shift ;;
     *) echo "Unknown argument: $1" >&2; exit 1 ;;
   esac
 done
@@ -62,6 +76,16 @@ if [[ -n "$QUANTIZATION" ]]; then
   CMD+=(--quantization "$QUANTIZATION")
 fi
 
+case "${ENABLE_PREFIX_CACHING}" in
+  1|true|TRUE|yes|YES)
+    CMD+=(--enable-prefix-caching)
+    ENABLE_PREFIX_CACHING="true"
+    ;;
+  *)
+    ENABLE_PREFIX_CACHING="false"
+    ;;
+esac
+
 # ---------------------------------------------------------------------------
 # Print resolved configuration
 # ---------------------------------------------------------------------------
@@ -74,6 +98,7 @@ echo "  Max model len    : $MAX_MODEL_LEN"
 echo "  GPU mem util     : $GPU_MEM_UTIL"
 echo "  Host:Port        : $HOST:$PORT"
 echo "  Quantization     : ${QUANTIZATION:-none}"
+echo "  Prefix caching   : ${ENABLE_PREFIX_CACHING}"
 echo "  Command          : ${CMD[*]}"
 echo "============================================================"
 

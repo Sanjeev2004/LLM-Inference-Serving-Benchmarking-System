@@ -14,17 +14,13 @@ Tests verify:
 
 from __future__ import annotations
 
-import pytest
-
 from benchmark.workload import (
-    BenchmarkRequest,
     WorkloadConfig,
     WorkloadGenerator,
 )
 
 
 class TestWorkloadGenerator:
-
     def test_correct_request_count(self):
         cfg = WorkloadConfig(num_requests=25, input_tokens=64)
         gen = WorkloadGenerator(cfg)

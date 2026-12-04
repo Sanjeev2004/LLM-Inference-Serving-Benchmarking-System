@@ -10,9 +10,10 @@ gpu_memory_utilization: 0.85
 
 num_requests: 50
 concurrency: 1
-request_rate: null        # null = max rate (back-to-back)
+request_rate: null        # ignored; the client always sends at max rate
 input_tokens: 128
 output_tokens: 128
+temperature: 0.0          # greedy sampling, so repeated runs stay comparable
 random_seed: 42
 
 request_timeout_sec: 120

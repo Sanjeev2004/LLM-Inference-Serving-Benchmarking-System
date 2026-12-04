@@ -203,9 +203,19 @@ Total compute: O(T) instead of O(T²).
 kv_bytes_per_token = 2 × n_layers × n_heads × head_dim × bytes_per_dtype
 ```
 
-For a large model (e.g., LLaMA-2-7B, fp16): ~2MB per token.
-A context of 4096 tokens: ~8 GB of KV cache. This is why long contexts
-consume so much VRAM.
+Worked example, from the formula rather than from a run in this repo.
+LLaMA-2-7B in fp16 has 32 layers, 32 heads, and head dim 128:
+
+```
+kv_bytes_per_token = 2 × 32 × 32 × 128 × 2 = 524,288 bytes ≈ 0.5 MB
+```
+
+One 4096-token sequence is about 2 GB of KV cache. The default model in this
+repo, OPT-125M in fp16 (12 layers, 12 heads, head dim 64), is much smaller:
+
+```
+kv_bytes_per_token = 2 × 12 × 12 × 64 × 2 = 36,864 bytes ≈ 36 KB
+```
 
 ---
 
@@ -393,9 +403,9 @@ to find this point empirically.
   GPU capability detection, vLLM CLI builder
 - All experiment runners (`experiments/*.py`): sweep orchestration, comparison tables
 - The analysis pipeline (`analysis/analyze_results.py`, `analysis/plot_results.py`)
-- The test suite (`tests/`): 45 unit tests covering all measurement code
+- The test suite (`tests/`): 73 unit tests for the measurement code, config preflight, and result aggregation. CI runs them on every push. That count is the size of the suite, not a performance result
 - All configuration (`configs/*.yaml`) with explicit hypotheses and controlled-variable docs
-- The README with honest methodology and "results pending" placeholders
+- The README, which describes the framework and states that no measured benchmark numbers are checked in
 
 ---
 

@@ -36,45 +36,47 @@ NOTE: We benchmark vLLM's serving infrastructure.
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
 
 import typer
 import yaml
 from rich.console import Console
 from rich.table import Table
 
-from benchmark.client import BenchmarkClient
-from benchmark.metrics import BenchmarkSummary, MetricsAggregator
-from benchmark.run_benchmark import run_benchmark_async, _save_results, _make_output_path
-from benchmark.workload import WorkloadConfig, WorkloadGenerator
-from profiling.gpu_monitor import GpuMonitor
+from benchmark.metrics import BenchmarkSummary, format_metric
+from benchmark.run_benchmark import _make_output_path, _save_results, run_benchmark_async
 from server.server_config import get_environment_info
 
 app = typer.Typer(add_completion=False)
 console = Console()
 logger = logging.getLogger(__name__)
-logging.basicConfig(level=logging.INFO, stream=sys.stderr,
-                    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
+logging.basicConfig(
+    level=logging.INFO,
+    stream=sys.stderr,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+)
 
 
 @app.command()
 def main(
     config: Path = typer.Option(
-        "configs/concurrency.yaml", "--config", "-c",
+        "configs/concurrency.yaml",
+        "--config",
+        "-c",
         help="Path to concurrency experiment YAML config.",
         exists=True,
     ),
-    server_url: str = typer.Option(
-        "http://localhost:8000", "--server-url",
-        help="vLLM server base URL.",
+    server_url: str | None = typer.Option(
+        None,
+        "--server-url",
+        help="vLLM server base URL. Defaults to $SERVER_URL or http://localhost:<port>.",
     ),
-    output_dir: Optional[str] = typer.Option(
-        None, "--output-dir",
+    output_dir: str | None = typer.Option(
+        None,
+        "--output-dir",
         help="Override output directory from config.",
     ),
 ) -> None:
@@ -91,7 +93,7 @@ def main(
     levels: list[int] = cfg.get("concurrency_levels", [1, 2, 4, 8, 16, 32])
     out_dir = output_dir or cfg.get("output_dir", "results/raw")
 
-    console.print(f"\n[bold cyan]Experiment: Concurrency Sweep[/bold cyan]")
+    console.print("\n[bold cyan]Experiment: Concurrency Sweep[/bold cyan]")
     console.print(f"Levels: {levels}")
     console.print(f"Model:  {cfg.get('model')}")
     console.print(f"dtype:  {cfg.get('dtype')}")
@@ -120,10 +122,10 @@ def main(
         _save_results(out_path, summary, results, env_info, cfg)
 
         console.print(
-            f"  [green]Done[/green] c={concurrency}: "
-            f"{summary.requests_per_sec:.2f} req/s | "
-            f"TTFT p50={summary.ttft_p50_ms:.1f}ms | "
-            f"E2E p95={summary.e2e_p95_ms:.1f}ms"
+            "  [green]Done[/green] c="
+            f"{concurrency}: {format_metric(summary.requests_per_sec, 2)} req/s | "
+            f"TTFT p50={format_metric(summary.ttft_p50_ms)} ms | "
+            f"E2E p95={format_metric(summary.e2e_p95_ms)} ms"
         )
 
     # Print comparison table
@@ -136,15 +138,23 @@ def main(
 def _print_comparison_table(summaries: list[BenchmarkSummary], levels: list[int]) -> None:
     table = Table(title="Concurrency Sweep — Summary", header_style="bold magenta")
     cols = [
-        "Concurrency", "Req/s", "TTFT p50 (ms)", "TTFT p95 (ms)",
-        "E2E p95 (ms)", "E2E p99 (ms)", "GPU util %", "VRAM (GB)", "Failed"
+        "Concurrency",
+        "Req/s",
+        "TTFT p50 (ms)",
+        "TTFT p95 (ms)",
+        "E2E p95 (ms)",
+        "E2E p99 (ms)",
+        "GPU util %",
+        "VRAM (GB)",
+        "Failed",
     ]
     for col in cols:
         table.add_column(col, justify="right")
 
-    def _f(v, dec=1): return f"{v:.{dec}f}" if v is not None else "N/A"
+    def _f(v, dec=1):
+        return f"{v:.{dec}f}" if v is not None else "N/A"
 
-    for c, s in zip(levels, summaries):
+    for c, s in zip(levels, summaries, strict=True):
         table.add_row(
             str(c),
             _f(s.requests_per_sec, 2),
@@ -165,6 +175,7 @@ def _save_processed_csv(
     tag: str,
 ) -> None:
     import pandas as pd
+
     rows = [s.to_dict() for s in summaries]
     df = pd.DataFrame(rows)
     proc_dir = Path(out_dir).parent / "processed"

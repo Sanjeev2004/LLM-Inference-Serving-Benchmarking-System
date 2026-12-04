@@ -30,11 +30,11 @@ Metrics collected
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import threading
 import time
 from dataclasses import dataclass
-from typing import Optional
 
 logger = logging.getLogger(__name__)
 
@@ -46,8 +46,8 @@ try:
 except ImportError:
     _PYNVML_AVAILABLE = False
     logger.warning(
-        "pynvml not installed. GPU monitoring disabled. "
-        "Install with: pip install pynvml"
+        "nvidia-ml-py is not installed. GPU monitoring disabled. "
+        "Install with: pip install nvidia-ml-py"
     )
 
 
@@ -55,12 +55,12 @@ except ImportError:
 class GpuSample:
     """A single GPU metrics sample."""
 
-    timestamp: float          # time.monotonic()
-    utilization_pct: int      # 0-100
+    timestamp: float  # time.monotonic()
+    utilization_pct: int  # 0-100
     memory_used_bytes: int
     memory_total_bytes: int
-    temperature_c: Optional[int] = None
-    power_w: Optional[float] = None
+    temperature_c: int | None = None
+    power_w: float | None = None
 
     @property
     def memory_used_gb(self) -> float:
@@ -97,7 +97,7 @@ class GpuMonitor:
         self.gpu_index = gpu_index
         self.poll_interval_sec = poll_interval_sec
         self._samples: list[GpuSample] = []
-        self._thread: Optional[threading.Thread] = None
+        self._thread: threading.Thread | None = None
         self._stop_event = threading.Event()
         self._lock = threading.Lock()
         self._enabled = _PYNVML_AVAILABLE
@@ -141,10 +141,8 @@ class GpuMonitor:
             self._thread.join(timeout=5.0)
 
         if self._enabled:
-            try:
+            with contextlib.suppress(Exception):
                 pynvml.nvmlShutdown()
-            except Exception:
-                pass
 
         logger.info("GPU monitor stopped. Collected %d samples.", len(self._samples))
 
@@ -172,20 +170,14 @@ class GpuMonitor:
         util = pynvml.nvmlDeviceGetUtilizationRates(handle)
         mem = pynvml.nvmlDeviceGetMemoryInfo(handle)
 
-        temp: Optional[int] = None
-        power: Optional[float] = None
+        temp: int | None = None
+        power: float | None = None
 
-        try:
-            temp = pynvml.nvmlDeviceGetTemperature(
-                handle, pynvml.NVML_TEMPERATURE_GPU
-            )
-        except pynvml.NVMLError:
-            pass
+        with contextlib.suppress(pynvml.NVMLError):
+            temp = pynvml.nvmlDeviceGetTemperature(handle, pynvml.NVML_TEMPERATURE_GPU)
 
-        try:
+        with contextlib.suppress(pynvml.NVMLError):
             power = pynvml.nvmlDeviceGetPowerUsage(handle) / 1000.0  # mW → W
-        except pynvml.NVMLError:
-            pass
 
         return GpuSample(
             timestamp=time.monotonic(),

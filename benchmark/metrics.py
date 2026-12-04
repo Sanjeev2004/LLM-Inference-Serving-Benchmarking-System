@@ -37,17 +37,14 @@ Percentiles (p50, p95, p99):
 
 from __future__ import annotations
 
-import math
-import time
-from dataclasses import dataclass, field, asdict
-from typing import Optional
+from dataclasses import asdict, dataclass
 
 import numpy as np
-
 
 # ---------------------------------------------------------------------------
 # Per-request result
 # ---------------------------------------------------------------------------
+
 
 @dataclass
 class RequestResult:
@@ -61,39 +58,40 @@ class RequestResult:
     request_id: str
 
     # Raw timestamps (monotonic seconds)
-    t_start: float = 0.0           # time.monotonic() when request was sent
-    t_first_token: Optional[float] = None   # time.monotonic() of first token chunk
-    t_end: Optional[float] = None           # time.monotonic() when stream finished
+    t_start: float = 0.0  # time.monotonic() when request was sent
+    t_first_token: float | None = None  # time.monotonic() of first token chunk
+    t_end: float | None = None  # time.monotonic() when stream finished
 
     # Token counts
-    n_prompt_tokens: int = 0       # reported by server in usage field (if available)
-    n_output_tokens: int = 0       # counted from streamed chunks
+    n_prompt_tokens: int = 0  # reported by server in usage field (if available)
+    n_output_tokens: int = 0  # counted from streamed chunks
 
     # Status
     success: bool = False
-    error_message: Optional[str] = None
-    http_status: Optional[int] = None
+    timed_out: bool = False
+    error_message: str | None = None
+    http_status: int | None = None
 
     # ---------------------------------------------------------------------------
     # Derived metrics (computed properties)
     # ---------------------------------------------------------------------------
 
     @property
-    def ttft_sec(self) -> Optional[float]:
+    def ttft_sec(self) -> float | None:
         """Time to First Token in seconds. None if first token never received."""
         if self.t_first_token is None:
             return None
         return self.t_first_token - self.t_start
 
     @property
-    def e2e_latency_sec(self) -> Optional[float]:
+    def e2e_latency_sec(self) -> float | None:
         """End-to-end latency in seconds. None if request did not complete."""
         if self.t_end is None:
             return None
         return self.t_end - self.t_start
 
     @property
-    def tpot_sec(self) -> Optional[float]:
+    def tpot_sec(self) -> float | None:
         """
         Time Per Output Token in seconds.
 
@@ -109,17 +107,17 @@ class RequestResult:
         return decode_time / (self.n_output_tokens - 1)
 
     @property
-    def ttft_ms(self) -> Optional[float]:
+    def ttft_ms(self) -> float | None:
         v = self.ttft_sec
         return v * 1000 if v is not None else None
 
     @property
-    def e2e_latency_ms(self) -> Optional[float]:
+    def e2e_latency_ms(self) -> float | None:
         v = self.e2e_latency_sec
         return v * 1000 if v is not None else None
 
     @property
-    def tpot_ms(self) -> Optional[float]:
+    def tpot_ms(self) -> float | None:
         v = self.tpot_sec
         return v * 1000 if v is not None else None
 
@@ -128,6 +126,7 @@ class RequestResult:
         return {
             "request_id": self.request_id,
             "success": self.success,
+            "timed_out": self.timed_out,
             "http_status": self.http_status,
             "error_message": self.error_message,
             "n_prompt_tokens": self.n_prompt_tokens,
@@ -146,6 +145,7 @@ class RequestResult:
 # Aggregate results
 # ---------------------------------------------------------------------------
 
+
 @dataclass
 class BenchmarkSummary:
     """
@@ -160,7 +160,7 @@ class BenchmarkSummary:
     experiment_tag: str = ""
     model: str = ""
     dtype: str = ""
-    quantization: Optional[str] = None
+    quantization: str | None = None
     concurrency: int = 0
     input_tokens: int = 0
     output_tokens: int = 0
@@ -179,36 +179,36 @@ class BenchmarkSummary:
     total_tokens_per_sec: float = 0.0
 
     # TTFT statistics (ms)
-    ttft_mean_ms: Optional[float] = None
-    ttft_median_ms: Optional[float] = None
-    ttft_p50_ms: Optional[float] = None
-    ttft_p95_ms: Optional[float] = None
-    ttft_p99_ms: Optional[float] = None
-    ttft_min_ms: Optional[float] = None
-    ttft_max_ms: Optional[float] = None
-    ttft_std_ms: Optional[float] = None
+    ttft_mean_ms: float | None = None
+    ttft_median_ms: float | None = None
+    ttft_p50_ms: float | None = None
+    ttft_p95_ms: float | None = None
+    ttft_p99_ms: float | None = None
+    ttft_min_ms: float | None = None
+    ttft_max_ms: float | None = None
+    ttft_std_ms: float | None = None
 
     # TPOT statistics (ms)
-    tpot_mean_ms: Optional[float] = None
-    tpot_p50_ms: Optional[float] = None
-    tpot_p95_ms: Optional[float] = None
-    tpot_p99_ms: Optional[float] = None
+    tpot_mean_ms: float | None = None
+    tpot_p50_ms: float | None = None
+    tpot_p95_ms: float | None = None
+    tpot_p99_ms: float | None = None
 
     # E2E latency statistics (ms)
-    e2e_mean_ms: Optional[float] = None
-    e2e_median_ms: Optional[float] = None
-    e2e_p50_ms: Optional[float] = None
-    e2e_p95_ms: Optional[float] = None
-    e2e_p99_ms: Optional[float] = None
-    e2e_min_ms: Optional[float] = None
-    e2e_max_ms: Optional[float] = None
-    e2e_std_ms: Optional[float] = None
+    e2e_mean_ms: float | None = None
+    e2e_median_ms: float | None = None
+    e2e_p50_ms: float | None = None
+    e2e_p95_ms: float | None = None
+    e2e_p99_ms: float | None = None
+    e2e_min_ms: float | None = None
+    e2e_max_ms: float | None = None
+    e2e_std_ms: float | None = None
 
     # GPU metrics (filled by GPU monitor after merge)
-    gpu_util_mean_pct: Optional[float] = None
-    gpu_util_max_pct: Optional[float] = None
-    vram_mean_gb: Optional[float] = None
-    vram_peak_gb: Optional[float] = None
+    gpu_util_mean_pct: float | None = None
+    gpu_util_max_pct: float | None = None
+    vram_mean_gb: float | None = None
+    vram_peak_gb: float | None = None
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -217,6 +217,7 @@ class BenchmarkSummary:
 # ---------------------------------------------------------------------------
 # Aggregator
 # ---------------------------------------------------------------------------
+
 
 class MetricsAggregator:
     """
@@ -264,7 +265,7 @@ class MetricsAggregator:
         self,
         results: list[RequestResult],
         wall_time_sec: float,
-        summary_kwargs: Optional[dict] = None,
+        summary_kwargs: dict | None = None,
     ) -> BenchmarkSummary:
         """
         Aggregate per-request results into a BenchmarkSummary.
@@ -287,6 +288,10 @@ class MetricsAggregator:
 
         summary.n_successful = len(successful)
         summary.n_failed = len(failed)
+        # Timeouts are a subset of failures. They are counted even when every
+        # request failed, so a dead server is visible as timeouts rather than
+        # only as an empty latency distribution.
+        summary.n_timeout = sum(1 for r in results if r.timed_out)
 
         if not successful:
             return summary
@@ -299,8 +304,8 @@ class MetricsAggregator:
             summary.requests_per_sec = summary.n_successful / wall_time_sec
             summary.output_tokens_per_sec = total_output_tokens / wall_time_sec
             summary.total_tokens_per_sec = (
-                (total_output_tokens + total_input_tokens) / wall_time_sec
-            )
+                total_output_tokens + total_input_tokens
+            ) / wall_time_sec
 
         # --- TTFT ---
         ttft_values = [r.ttft_ms for r in successful if r.ttft_ms is not None]
@@ -338,3 +343,10 @@ class MetricsAggregator:
             summary.e2e_std_ms = s["std"]
 
         return summary
+
+
+def format_metric(value: float | None, decimals: int = 1, suffix: str = "") -> str:
+    """Format a metric that may be missing when every request failed."""
+    if value is None:
+        return "n/a"
+    return f"{value:.{decimals}f}{suffix}"
