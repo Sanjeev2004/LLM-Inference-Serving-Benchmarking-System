@@ -1,0 +1,16 @@
+# Optional GPU stack. GitHub Actions does not install this file.
+#
+# vLLM 0.5.4 was the version this repo was written against. Install a CUDA
+# torch wheel before it. Installing torch from the default PyPI index on a
+# GPU machine can pull a CPU-only build.
+#
+#   pip install torch==2.3.1 --index-url https://download.pytorch.org/whl/cu121
+#   pip install vllm==0.5.4
+#   pip install -r requirements-gpu.txt
+#
+# These three packages are the versions the original requirements file
+# targeted. They are not installed or tested in CI.
+
+transformers==4.44.2
+tokenizers==0.19.1
+accelerate==0.33.0

@@ -1,2 +1,2 @@
-﻿# server package
+# server package
 

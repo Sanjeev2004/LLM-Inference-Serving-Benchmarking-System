@@ -23,7 +23,6 @@ import random
 import string
 import time
 from dataclasses import dataclass, field
-from typing import Optional
 
 # Approximate characters per token for English BPE tokenizers.
 # Actual ratio varies by model (GPT-2 style: ~4 chars/token).
@@ -32,22 +31,103 @@ _CHARS_PER_TOKEN: float = 4.0
 # Word bank used for synthetic prompt generation.
 # Large enough to avoid obvious repetition in long prompts.
 _WORD_BANK: list[str] = [
-    "the", "quick", "brown", "fox", "jumps", "over", "lazy", "dog",
-    "artificial", "intelligence", "machine", "learning", "neural", "network",
-    "transformer", "attention", "mechanism", "language", "model", "inference",
-    "benchmark", "latency", "throughput", "token", "sequence", "embedding",
-    "gradient", "optimizer", "training", "evaluation", "dataset", "batch",
-    "memory", "cache", "kernel", "compute", "parallel", "distributed",
-    "quantization", "precision", "floating", "point", "integer", "byte",
-    "server", "client", "request", "response", "streaming", "asynchronous",
-    "concurrent", "queue", "scheduler", "allocator", "buffer", "tensor",
-    "matrix", "vector", "multiplication", "softmax", "normalization", "layer",
-    "encoder", "decoder", "generation", "sampling", "temperature", "top",
-    "probability", "distribution", "logit", "vocabulary", "tokenizer",
-    "context", "window", "position", "encoding", "head", "dimension",
-    "hidden", "state", "weight", "bias", "activation", "function", "relu",
-    "system", "performance", "optimization", "profiling", "monitoring",
-    "gpu", "cuda", "nvidia", "hardware", "accelerator", "pipeline",
+    "the",
+    "quick",
+    "brown",
+    "fox",
+    "jumps",
+    "over",
+    "lazy",
+    "dog",
+    "artificial",
+    "intelligence",
+    "machine",
+    "learning",
+    "neural",
+    "network",
+    "transformer",
+    "attention",
+    "mechanism",
+    "language",
+    "model",
+    "inference",
+    "benchmark",
+    "latency",
+    "throughput",
+    "token",
+    "sequence",
+    "embedding",
+    "gradient",
+    "optimizer",
+    "training",
+    "evaluation",
+    "dataset",
+    "batch",
+    "memory",
+    "cache",
+    "kernel",
+    "compute",
+    "parallel",
+    "distributed",
+    "quantization",
+    "precision",
+    "floating",
+    "point",
+    "integer",
+    "byte",
+    "server",
+    "client",
+    "request",
+    "response",
+    "streaming",
+    "asynchronous",
+    "concurrent",
+    "queue",
+    "scheduler",
+    "allocator",
+    "buffer",
+    "tensor",
+    "matrix",
+    "vector",
+    "multiplication",
+    "softmax",
+    "normalization",
+    "layer",
+    "encoder",
+    "decoder",
+    "generation",
+    "sampling",
+    "temperature",
+    "top",
+    "probability",
+    "distribution",
+    "logit",
+    "vocabulary",
+    "tokenizer",
+    "context",
+    "window",
+    "position",
+    "encoding",
+    "head",
+    "dimension",
+    "hidden",
+    "state",
+    "weight",
+    "bias",
+    "activation",
+    "function",
+    "relu",
+    "system",
+    "performance",
+    "optimization",
+    "profiling",
+    "monitoring",
+    "gpu",
+    "cuda",
+    "nvidia",
+    "hardware",
+    "accelerator",
+    "pipeline",
 ]
 
 
@@ -61,7 +141,7 @@ class BenchmarkRequest:
         prompt:         The text prompt to send.
         max_tokens:     Maximum number of output tokens to request.
         approx_input_tokens: Estimated number of input tokens (pre-send).
-        created_at:     Unix timestamp when this request object was created.
+        created_at:     Wall-clock Unix timestamp when this request object was created.
         stream:         Whether to request a streaming response.
     """
 
@@ -69,7 +149,7 @@ class BenchmarkRequest:
     prompt: str
     max_tokens: int
     approx_input_tokens: int
-    created_at: float = field(default_factory=time.monotonic)
+    created_at: float = field(default_factory=time.time)
     stream: bool = True
 
 
@@ -78,12 +158,12 @@ class WorkloadConfig:
     """Parameters for workload generation."""
 
     num_requests: int = 50
-    input_tokens: int = 128       # approximate tokens per prompt
-    output_tokens: int = 128      # max_tokens per completion
+    input_tokens: int = 128  # approximate tokens per prompt
+    output_tokens: int = 128  # max_tokens per completion
     random_seed: int = 42
     stream: bool = True
-    shared_prefix: Optional[str] = None   # for caching experiments
-    shared_prefix_ratio: float = 0.5      # fraction of requests sharing the prefix
+    shared_prefix: str | None = None  # for caching experiments
+    shared_prefix_ratio: float = 0.5  # fraction of requests sharing the prefix
 
 
 class WorkloadGenerator:
@@ -134,8 +214,7 @@ class WorkloadGenerator:
 
         for i in range(cfg.num_requests):
             use_prefix = (
-                cfg.shared_prefix is not None
-                and self._rng.random() < cfg.shared_prefix_ratio
+                cfg.shared_prefix is not None and self._rng.random() < cfg.shared_prefix_ratio
             )
 
             if use_prefix and cfg.shared_prefix:

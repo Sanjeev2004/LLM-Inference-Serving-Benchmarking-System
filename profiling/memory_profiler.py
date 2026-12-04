@@ -34,10 +34,10 @@ CUDA OOM Contributors (for debugging/documentation):
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import time
-from dataclasses import dataclass, field
-from typing import Optional
+from dataclasses import dataclass
 
 logger = logging.getLogger(__name__)
 
@@ -53,8 +53,8 @@ except ImportError:
 class MemorySnapshot:
     """A point-in-time snapshot of GPU VRAM state."""
 
-    timestamp: float          # time.monotonic()
-    label: str                # e.g., "before_run", "after_model_load"
+    timestamp: float  # time.monotonic()
+    label: str  # e.g., "before_run", "after_model_load"
     used_bytes: int = 0
     free_bytes: int = 0
     total_bytes: int = 0
@@ -84,7 +84,7 @@ class MemoryDelta:
 
     label_before: str
     label_after: str
-    delta_used_bytes: int     # positive = more used, negative = freed
+    delta_used_bytes: int  # positive = more used, negative = freed
     delta_free_bytes: int
 
     @property
@@ -124,7 +124,7 @@ class MemoryProfiler:
             except Exception as e:
                 logger.warning("MemoryProfiler could not initialize NVML: %s", e)
 
-    def snapshot(self, label: str) -> Optional[MemorySnapshot]:
+    def snapshot(self, label: str) -> MemorySnapshot | None:
         """
         Take a VRAM snapshot labeled with `label`.
 
@@ -146,14 +146,16 @@ class MemoryProfiler:
             self._snapshots[label] = snap
             logger.debug(
                 "VRAM snapshot [%s]: %.2f / %.2f GB used",
-                label, snap.used_gb, snap.total_gb,
+                label,
+                snap.used_gb,
+                snap.total_gb,
             )
             return snap
         except Exception as e:
             logger.error("Failed to take VRAM snapshot '%s': %s", label, e)
             return None
 
-    def delta(self, label_before: str, label_after: str) -> Optional[MemoryDelta]:
+    def delta(self, label_before: str, label_after: str) -> MemoryDelta | None:
         """
         Compute VRAM delta between two labeled snapshots.
 
@@ -163,7 +165,11 @@ class MemoryProfiler:
         before = self._snapshots.get(label_before)
         after = self._snapshots.get(label_after)
         if before is None or after is None:
-            missing = [l for l, s in [(label_before, before), (label_after, after)] if s is None]
+            missing = [
+                label
+                for label, snap in [(label_before, before), (label_after, after)]
+                if snap is None
+            ]
             logger.warning("Missing snapshots for delta: %s", missing)
             return None
 
@@ -182,22 +188,20 @@ class MemoryProfiler:
         lines = ["Memory Profile Report", "=" * 40]
         for label, snap in self._snapshots.items():
             lines.append(
-                f"  [{label}] {snap.used_gb:.3f} / {snap.total_gb:.3f} GB "
-                f"({snap.used_pct:.1f}%)"
+                f"  [{label}] {snap.used_gb:.3f} / {snap.total_gb:.3f} GB ({snap.used_pct:.1f}%)"
             )
         return "\n".join(lines)
 
     def __del__(self):
         if _PYNVML_AVAILABLE:
-            try:
+            with contextlib.suppress(Exception):
                 pynvml.nvmlShutdown()
-            except Exception:
-                pass
 
 
 # ---------------------------------------------------------------------------
 # VRAM budget estimation (model-config based)
 # ---------------------------------------------------------------------------
+
 
 def estimate_model_weight_bytes(n_params: int, dtype: str) -> int:
     """
@@ -251,7 +255,7 @@ def estimate_kv_cache_bytes_per_token(
     return 2 * n_layers * n_heads * head_dim * bpe
 
 
-def is_likely_oom_error(error_message: Optional[str]) -> bool:
+def is_likely_oom_error(error_message: str | None) -> bool:
     """
     Heuristically determine if an error string indicates a CUDA OOM.
 

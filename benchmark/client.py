@@ -24,9 +24,10 @@ Each non-[DONE] chunk contributes text tokens to the output.
 The token count is approximated from the number of non-empty chunks
 (1 token per chunk is typical for vLLM streaming, but not guaranteed).
 
-For accurate output token counts, we parse the `usage` field if vLLM
-includes it in the final chunk (vLLM >= 0.3.0 with --return-full-text).
-When usage is unavailable, we fall back to chunk counting.
+The request asks for `stream_options.include_usage`. When the server sends
+a `usage` object, prompt and completion token counts come from that object.
+Chunk counting is only a fallback, and it can disagree with the tokenizer
+when a chunk contains more or less than one token.
 """
 
 from __future__ import annotations
@@ -35,7 +36,6 @@ import asyncio
 import json
 import logging
 import time
-from typing import AsyncIterator, Optional
 
 import httpx
 
@@ -49,7 +49,8 @@ logger = logging.getLogger(__name__)
 # SSE parsing
 # ---------------------------------------------------------------------------
 
-def _parse_sse_line(line: str) -> Optional[dict]:
+
+def _parse_sse_line(line: str) -> dict | None:
     """
     Parse one SSE line into a dict.
 
@@ -59,7 +60,7 @@ def _parse_sse_line(line: str) -> Optional[dict]:
     """
     if not line.startswith("data: "):
         return None
-    payload = line[len("data: "):].strip()
+    payload = line[len("data: ") :].strip()
     if payload == "[DONE]":
         return None
     try:
@@ -73,20 +74,25 @@ def _parse_sse_line(line: str) -> Optional[dict]:
 # Single request
 # ---------------------------------------------------------------------------
 
+
 async def _send_request(
     client: httpx.AsyncClient,
     url: str,
     request: BenchmarkRequest,
     timeout: float,
+    model: str,
+    temperature: float,
 ) -> RequestResult:
     """
     Send one streaming completion request and record timing data.
 
     Args:
-        client:   Shared httpx.AsyncClient.
-        url:      Full URL to /v1/completions.
-        request:  BenchmarkRequest with prompt and metadata.
-        timeout:  Per-request timeout in seconds.
+        client:       Shared httpx.AsyncClient.
+        url:          Full URL to /v1/completions.
+        request:      BenchmarkRequest with prompt and metadata.
+        timeout:      Per-request timeout in seconds.
+        model:        Model id the server is serving. vLLM rejects a null model.
+        temperature:  Sampling temperature. 0 is greedy and keeps runs comparable.
 
     Returns:
         RequestResult with timing, token counts, and status.
@@ -97,17 +103,17 @@ async def _send_request(
     )
 
     payload = {
-        "model": None,  # vLLM ignores model field when only one model is loaded
+        "model": model,
         "prompt": request.prompt,
         "max_tokens": request.max_tokens,
         "stream": True,
-        # Temperature=1 for reproducible but non-degenerate output
-        "temperature": 1.0,
-        "top_p": 1.0,
+        "temperature": temperature,
+        "stream_options": {"include_usage": True},
     }
 
     result.t_start = time.monotonic()
     chunk_count = 0
+    saw_usage = False
 
     try:
         async with client.stream(
@@ -120,7 +126,11 @@ async def _send_request(
 
             if response.status_code != 200:
                 error_body = await response.aread()
-                result.error_message = f"HTTP {response.status_code}: {error_body[:200]}"
+                if isinstance(error_body, (bytes, bytearray)):
+                    error_text = error_body.decode("utf-8", errors="replace")
+                else:
+                    error_text = str(error_body)
+                result.error_message = f"HTTP {response.status_code}: {error_text[:200]}"
                 result.t_end = time.monotonic()
                 return result
 
@@ -135,7 +145,17 @@ async def _send_request(
                     # Either [DONE] or non-data line
                     continue
 
-                choices = chunk.get("choices", [])
+                # A usage-only chunk often has an empty choices list. Read it
+                # before skipping that chunk, or the server token counts are lost.
+                usage = chunk.get("usage")
+                if isinstance(usage, dict):
+                    saw_usage = True
+                    if usage.get("prompt_tokens") is not None:
+                        result.n_prompt_tokens = int(usage["prompt_tokens"])
+                    if usage.get("completion_tokens") is not None:
+                        result.n_output_tokens = int(usage["completion_tokens"])
+
+                choices = chunk.get("choices") or []
                 if not choices:
                     continue
 
@@ -148,22 +168,17 @@ async def _send_request(
                 if text:
                     chunk_count += 1
 
-                # Parse usage block if present (final chunk in some vLLM versions)
-                usage = chunk.get("usage")
-                if usage:
-                    result.n_prompt_tokens = usage.get("prompt_tokens", result.n_prompt_tokens)
-                    result.n_output_tokens = usage.get("completion_tokens", chunk_count)
-
             result.t_end = time.monotonic()
 
-            # Fall back to chunk count if usage wasn't reported
-            if result.n_output_tokens == 0:
+            # Fall back to chunk count only when the server sent no usage block.
+            if not saw_usage:
                 result.n_output_tokens = chunk_count
 
             result.success = True
 
     except httpx.TimeoutException:
         result.t_end = time.monotonic()
+        result.timed_out = True
         result.error_message = f"Timeout after {timeout}s"
         logger.warning("Request %s timed out after %.1fs", request.request_id, timeout)
 
@@ -183,6 +198,7 @@ async def _send_request(
 # ---------------------------------------------------------------------------
 # Benchmark runner
 # ---------------------------------------------------------------------------
+
 
 class BenchmarkClient:
     """
@@ -206,10 +222,14 @@ class BenchmarkClient:
         base_url: str,
         concurrency: int = 1,
         timeout: float = 120.0,
+        model: str = "facebook/opt-125m",
+        temperature: float = 0.0,
     ) -> None:
         self.completions_url = f"{base_url.rstrip('/')}/v1/completions"
         self.concurrency = concurrency
         self.timeout = timeout
+        self.model = model
+        self.temperature = temperature
         self._semaphore = asyncio.Semaphore(concurrency)
 
     async def _send_with_semaphore(
@@ -225,6 +245,8 @@ class BenchmarkClient:
                 url=self.completions_url,
                 request=request,
                 timeout=self.timeout,
+                model=self.model,
+                temperature=self.temperature,
             )
             if progress_callback:
                 progress_callback(result)
@@ -263,8 +285,7 @@ class BenchmarkClient:
             wall_start = time.monotonic()
 
             tasks = [
-                self._send_with_semaphore(http_client, req, progress_callback)
-                for req in requests
+                self._send_with_semaphore(http_client, req, progress_callback) for req in requests
             ]
             results = await asyncio.gather(*tasks)
 

@@ -42,10 +42,8 @@ import asyncio
 import json
 import logging
 import sys
-import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
 
 import httpx
 import typer
@@ -53,17 +51,19 @@ import yaml
 from rich.console import Console
 from rich.table import Table
 
-from benchmark.client import BenchmarkClient
-from benchmark.metrics import BenchmarkSummary
-from benchmark.run_benchmark import run_benchmark_async, _save_results, _make_output_path
+from benchmark.metrics import BenchmarkSummary, format_metric
+from benchmark.run_benchmark import _make_output_path, _save_results, run_benchmark_async
 from experiments.precision import _start_vllm_server, _stop_vllm_server
 from server.server_config import ServerConfig, get_environment_info
 
 app = typer.Typer(add_completion=False)
 console = Console()
 logger = logging.getLogger(__name__)
-logging.basicConfig(level=logging.INFO, stream=sys.stderr,
-                    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
+logging.basicConfig(
+    level=logging.INFO,
+    stream=sys.stderr,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+)
 
 
 async def _run_quality_prompts(
@@ -97,7 +97,9 @@ async def _run_quality_prompts(
                     text = data["choices"][0]["text"] if data.get("choices") else ""
                     results.append({"prompt": prompt, "response": text.strip(), "error": None})
                 else:
-                    results.append({"prompt": prompt, "response": None, "error": f"HTTP {resp.status_code}"})
+                    results.append(
+                        {"prompt": prompt, "response": None, "error": f"HTTP {resp.status_code}"}
+                    )
             except Exception as e:
                 results.append({"prompt": prompt, "response": None, "error": str(e)})
 
@@ -107,10 +109,12 @@ async def _run_quality_prompts(
 @app.command()
 def main(
     config: Path = typer.Option(
-        "configs/quantization.yaml", "--config", "-c",
+        "configs/quantization.yaml",
+        "--config",
+        "-c",
         exists=True,
     ),
-    output_dir: Optional[str] = typer.Option(None, "--output-dir"),
+    output_dir: str | None = typer.Option(None, "--output-dir"),
 ) -> None:
     """
     Run the quantization comparison experiment.
@@ -130,7 +134,7 @@ def main(
         console.print("[red]No configurations defined in config.[/red]")
         raise typer.Exit(1)
 
-    console.print(f"\n[bold cyan]Experiment: Quantization Comparison[/bold cyan]")
+    console.print("\n[bold cyan]Experiment: Quantization Comparison[/bold cyan]")
     console.print(f"Configurations: {[c['name'] for c in configurations]}\n")
 
     summaries: list[BenchmarkSummary] = []
@@ -156,12 +160,14 @@ def main(
 
             # Benchmark
             run_cfg = dict(cfg)
-            run_cfg.update({
-                "model": model,
-                "dtype": dtype,
-                "quantization": quantization,
-                "experiment_tag": f"{cfg.get('experiment_tag', 'quantization')}_{name}",
-            })
+            run_cfg.update(
+                {
+                    "model": model,
+                    "dtype": dtype,
+                    "quantization": quantization,
+                    "experiment_tag": f"{cfg.get('experiment_tag', 'quantization')}_{name}",
+                }
+            )
 
             summary, results = asyncio.run(
                 run_benchmark_async(
@@ -197,9 +203,9 @@ def main(
 
             console.print(
                 f"\n  [green]Done[/green] {name}: "
-                f"{summary.requests_per_sec:.2f} req/s | "
-                f"VRAM peak={summary.vram_peak_gb:.2f}GB | "
-                f"TTFT={summary.ttft_mean_ms:.1f}ms"
+                f"{format_metric(summary.requests_per_sec, 2)} req/s | "
+                f"VRAM peak={format_metric(summary.vram_peak_gb, 2)} GB | "
+                f"TTFT={format_metric(summary.ttft_mean_ms)} ms"
             )
 
         except Exception as e:
@@ -217,16 +223,28 @@ def main(
 
 def _print_comparison_table(summaries, names):
     table = Table(title="Quantization Comparison — Summary", header_style="bold magenta")
-    for col in ["Config", "VRAM peak (GB)", "Throughput (req/s)", "E2E mean (ms)",
-                "TTFT mean (ms)", "TPOT mean (ms)", "Failed"]:
+    for col in [
+        "Config",
+        "VRAM peak (GB)",
+        "Throughput (req/s)",
+        "E2E mean (ms)",
+        "TTFT mean (ms)",
+        "TPOT mean (ms)",
+        "Failed",
+    ]:
         table.add_column(col, justify="right")
 
-    def _f(v, dec=1): return f"{v:.{dec}f}" if v is not None else "N/A"
+    def _f(v, dec=1):
+        return f"{v:.{dec}f}" if v is not None else "N/A"
 
-    for n, s in zip(names, summaries):
+    for n, s in zip(names, summaries, strict=True):
         table.add_row(
-            n, _f(s.vram_peak_gb, 2), _f(s.requests_per_sec, 2),
-            _f(s.e2e_mean_ms), _f(s.ttft_mean_ms), _f(s.tpot_mean_ms),
+            n,
+            _f(s.vram_peak_gb, 2),
+            _f(s.requests_per_sec, 2),
+            _f(s.e2e_mean_ms),
+            _f(s.ttft_mean_ms),
+            _f(s.tpot_mean_ms),
             str(s.n_failed),
         )
     console.print(table)
@@ -250,6 +268,7 @@ def _save_quality_report(quality_results, out_dir, tag):
 
 def _save_processed_csv(summaries, out_dir, tag):
     import pandas as pd
+
     df = pd.DataFrame([s.to_dict() for s in summaries])
     proc_dir = Path(out_dir).parent / "processed"
     proc_dir.mkdir(parents=True, exist_ok=True)

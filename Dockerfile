@@ -2,12 +2,13 @@
 # Dockerfile
 #
 # Base image: nvcr.io/nvidia/pytorch:24.05-py3
-#   CUDA 12.4, cuDNN 9, Python 3.10, PyTorch 2.3 — production NVIDIA image.
+#   CUDA 12.4, cuDNN 9, Python 3.10, PyTorch 2.3.
+#   This image is not built in CI. GitHub Actions tests the client on Python 3.12.
 #
 # Requirements:
 #   - Docker >= 24.0
-#   - NVIDIA Container Toolkit (nvidia-docker2) on the host
-#   - Host GPU driver >= 525 (for CUDA 12.x)
+#   - NVIDIA Container Toolkit on the host
+#   - A host driver that matches this image's CUDA build
 #   - Run with: --gpus all
 #
 # Build:

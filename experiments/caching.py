@@ -74,18 +74,16 @@ import logging
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
 
 import typer
-import yaml
 from rich.console import Console
 from rich.table import Table
 
-from benchmark.metrics import BenchmarkSummary
-from benchmark.run_benchmark import run_benchmark_async, _save_results, _make_output_path
-from benchmark.workload import WorkloadConfig, WorkloadGenerator
 from benchmark.client import BenchmarkClient
-from benchmark.metrics import MetricsAggregator
+from benchmark.metrics import BenchmarkSummary, MetricsAggregator, format_metric
+from benchmark.preflight import resolve_server_url
+from benchmark.run_benchmark import _make_output_path, _save_results
+from benchmark.workload import WorkloadConfig, WorkloadGenerator
 from experiments.precision import _start_vllm_server, _stop_vllm_server
 from profiling.gpu_monitor import GpuMonitor
 from server.server_config import ServerConfig, get_environment_info
@@ -93,8 +91,11 @@ from server.server_config import ServerConfig, get_environment_info
 app = typer.Typer(add_completion=False)
 console = Console()
 logger = logging.getLogger(__name__)
-logging.basicConfig(level=logging.INFO, stream=sys.stderr,
-                    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
+logging.basicConfig(
+    level=logging.INFO,
+    stream=sys.stderr,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+)
 
 # Default experiment parameters (can be overridden via config)
 _DEFAULTS = {
@@ -133,8 +134,6 @@ async def _run_with_workload(
     Returns:
         (BenchmarkSummary, per-request results)
     """
-    from benchmark.workload import WorkloadGenerator, WorkloadConfig
-
     # Build shared prefix if needed
     shared_prefix = None
     if use_shared_prefix:
@@ -142,8 +141,10 @@ async def _run_with_workload(
             approx_tokens=cfg.get("shared_prefix_tokens", 64),
             seed=cfg.get("random_seed", 42),
         )
-        console.print(f"  Shared prefix ({cfg.get('shared_prefix_tokens', 64)}≈ tokens): "
-                      f"[dim]{shared_prefix[:60]}...[/dim]")
+        console.print(
+            f"  Shared prefix ({cfg.get('shared_prefix_tokens', 64)}≈ tokens): "
+            f"[dim]{shared_prefix[:60]}...[/dim]"
+        )
 
     wl_config = WorkloadConfig(
         num_requests=cfg.get("num_requests", 100),
@@ -163,6 +164,8 @@ async def _run_with_workload(
         base_url=server_url,
         concurrency=cfg.get("concurrency", 4),
         timeout=cfg.get("request_timeout_sec", 180.0),
+        model=cfg.get("model", "facebook/opt-125m"),
+        temperature=float(cfg.get("temperature", 0.0)),
     )
     ready = await client.wait_for_server(
         server_url,
@@ -208,19 +211,29 @@ def main(
     model: str = typer.Option(_DEFAULTS["model"], "--model"),
     dtype: str = typer.Option(_DEFAULTS["dtype"], "--dtype"),
     max_model_len: int = typer.Option(_DEFAULTS["max_model_len"], "--max-model-len"),
-    gpu_memory_utilization: float = typer.Option(_DEFAULTS["gpu_memory_utilization"], "--gpu-mem-util"),
+    gpu_memory_utilization: float = typer.Option(
+        _DEFAULTS["gpu_memory_utilization"], "--gpu-mem-util"
+    ),
     concurrency: int = typer.Option(_DEFAULTS["concurrency"], "--concurrency"),
     num_requests: int = typer.Option(_DEFAULTS["num_requests"], "--num-requests"),
     input_tokens: int = typer.Option(_DEFAULTS["input_tokens"], "--input-tokens"),
     output_tokens: int = typer.Option(_DEFAULTS["output_tokens"], "--output-tokens"),
-    shared_prefix_ratio: float = typer.Option(_DEFAULTS["shared_prefix_ratio"], "--prefix-ratio",
-                                               help="Fraction of requests using the shared prefix."),
+    shared_prefix_ratio: float = typer.Option(
+        _DEFAULTS["shared_prefix_ratio"],
+        "--prefix-ratio",
+        help="Fraction of requests using the shared prefix.",
+    ),
     output_dir: str = typer.Option(_DEFAULTS["output_dir"], "--output-dir"),
     manage_server: bool = typer.Option(
-        False, "--manage-server",
+        False,
+        "--manage-server",
         help="Start/stop vLLM server for each caching configuration.",
     ),
-    server_url: str = typer.Option("http://localhost:8000", "--server-url"),
+    server_url: str | None = typer.Option(
+        None,
+        "--server-url",
+        help="vLLM server base URL when --manage-server is not set.",
+    ),
 ) -> None:
     """
     Run the prefix caching experiment.
@@ -250,9 +263,11 @@ def main(
         "experiment_tag": "caching",
     }
 
-    console.print(f"\n[bold cyan]Experiment: Prefix Caching[/bold cyan]")
+    console.print("\n[bold cyan]Experiment: Prefix Caching[/bold cyan]")
     console.print(f"Model: {model} | dtype: {dtype}")
-    console.print(f"Shared prefix ratio: {shared_prefix_ratio} ({int(shared_prefix_ratio*100)}% of requests)")
+    console.print(
+        f"Shared prefix ratio: {shared_prefix_ratio} ({int(shared_prefix_ratio * 100)}% of requests)"
+    )
     console.print(f"Manage server: {manage_server}\n")
 
     summaries: list[BenchmarkSummary] = []
@@ -276,7 +291,7 @@ def main(
                 proc = _start_vllm_server(server_cfg, timeout=300)
                 url = server_cfg.base_url
             else:
-                url = server_url
+                url = resolve_server_url(cfg, server_url)
                 if caching_enabled:
                     console.print(
                         "[yellow]NOTE: --manage-server not set. "
@@ -307,9 +322,9 @@ def main(
 
             console.print(
                 f"  [green]Done[/green] {label}: "
-                f"TTFT p50={summary.ttft_p50_ms:.1f}ms | "
-                f"TTFT p95={summary.ttft_p95_ms:.1f}ms | "
-                f"{summary.requests_per_sec:.2f} req/s"
+                f"TTFT p50={format_metric(summary.ttft_p50_ms)} ms | "
+                f"TTFT p95={format_metric(summary.ttft_p95_ms)} ms | "
+                f"{format_metric(summary.requests_per_sec, 2)} req/s"
             )
 
         except Exception as e:
@@ -327,17 +342,28 @@ def main(
 
 def _print_comparison_table(summaries, labels):
     table = Table(title="Prefix Caching Comparison", header_style="bold magenta")
-    for col in ["Config", "TTFT p50 (ms)", "TTFT p95 (ms)", "TTFT p99 (ms)",
-                "Throughput (req/s)", "VRAM peak (GB)", "Failed"]:
+    for col in [
+        "Config",
+        "TTFT p50 (ms)",
+        "TTFT p95 (ms)",
+        "TTFT p99 (ms)",
+        "Throughput (req/s)",
+        "VRAM peak (GB)",
+        "Failed",
+    ]:
         table.add_column(col, justify="right")
 
-    def _f(v, dec=1): return f"{v:.{dec}f}" if v is not None else "N/A"
+    def _f(v, dec=1):
+        return f"{v:.{dec}f}" if v is not None else "N/A"
 
-    for lb, s in zip(labels, summaries):
+    for lb, s in zip(labels, summaries, strict=True):
         table.add_row(
             lb,
-            _f(s.ttft_p50_ms), _f(s.ttft_p95_ms), _f(s.ttft_p99_ms),
-            _f(s.requests_per_sec, 2), _f(s.vram_peak_gb, 2),
+            _f(s.ttft_p50_ms),
+            _f(s.ttft_p95_ms),
+            _f(s.ttft_p99_ms),
+            _f(s.requests_per_sec, 2),
+            _f(s.vram_peak_gb, 2),
             str(s.n_failed),
         )
     console.print(table)
@@ -361,6 +387,7 @@ def _print_caching_explanation():
 
 def _save_processed_csv(summaries, out_dir, tag):
     import pandas as pd
+
     df = pd.DataFrame([s.to_dict() for s in summaries])
     proc_dir = Path(out_dir).parent / "processed"
     proc_dir.mkdir(parents=True, exist_ok=True)

@@ -1,140 +1,100 @@
-# ==============================================================================
-# Makefile — convenience shortcuts for common operations
+# Convenience targets.
 #
-# Usage (on Linux/macOS/WSL):
-#   make install      Install all dependencies into active virtualenv
-#   make test         Run the full test suite (no GPU required)
-#   make test-fast    Run tests, stop on first failure
-#   make lint         Run ruff linter
-#   make format       Auto-format with ruff
-#   make server       Start vLLM server with default config
-#   make bench        Run baseline benchmark
-#   make all-exps     Run all 5 experiments sequentially
-#   make analyze      Aggregate raw results into CSV
-#   make plot         Generate plots from CSV
-#   make clean        Remove __pycache__, pytest artifacts
-# ==============================================================================
+#   make install     Create .venv and install the CPU client, tests, and linter
+#   make test        Run the unit tests (no GPU, no vLLM server)
+#   make lint        Ruff lint and format check
+#   make dry-run     Validate configs and print analytical memory estimates
+#   make install-gpu Print the extra GPU install commands (not run automatically)
 
-PYTHON      := python3
-VENV        := .venv
-PIP         := $(VENV)/bin/pip
-PYTEST      := $(VENV)/bin/pytest
-RUFF        := $(VENV)/bin/ruff
+PYTHON ?= python3
+VENV   := .venv
+# Expanded when a recipe runs, so `make install test` sees the venv just created.
+PY = $(shell test -x $(VENV)/bin/python && echo $(VENV)/bin/python || echo $(PYTHON))
 
-# Default server URL
-SERVER_URL  := http://localhost:8000
-
-.PHONY: install test test-fast lint format server bench \
-        exp-concurrency exp-context exp-precision exp-quantization exp-caching \
+.PHONY: install install-gpu test test-fast lint format dry-run server server-cache \
+        bench exp-concurrency exp-context exp-precision exp-quantization exp-caching \
         all-exps analyze plot clean help
-
-## ── Installation ─────────────────────────────────────────────────────────────
 
 install:
 	$(PYTHON) -m venv $(VENV)
-	$(PIP) install --upgrade pip
-	$(PIP) install torch==2.3.1 --index-url https://download.pytorch.org/whl/cu121
-	$(PIP) install vllm==0.5.4
-	$(PIP) install -r requirements.txt
-	$(PIP) install -e ".[dev]"
-	@echo "\n✅  Install complete. Activate with: source $(VENV)/bin/activate"
+	$(VENV)/bin/python -m pip install --upgrade pip
+	$(VENV)/bin/python -m pip install -r requirements.txt -r requirements-dev.txt
+	$(VENV)/bin/python -m pip install -e . --no-deps
+	@echo "Install complete. Activate with: source $(VENV)/bin/activate"
 
-## ── Tests ────────────────────────────────────────────────────────────────────
+install-gpu:
+	@echo "GPU packages are optional and are not installed by 'make install' or CI."
+	@echo "On a machine with a matching NVIDIA driver:"
+	@echo "  pip install torch==2.3.1 --index-url https://download.pytorch.org/whl/cu121"
+	@echo "  pip install vllm==0.5.4"
+	@echo "  pip install -r requirements-gpu.txt"
 
 test:
-	$(PYTEST) tests/ -v --tb=short
+	$(PY) -m pytest tests/ -v --tb=short
 
 test-fast:
-	$(PYTEST) tests/ -x -v --tb=short
-
-test-no-gpu:
-	$(PYTEST) tests/ -v --tb=short -m "not gpu and not integration"
-
-## ── Code quality ─────────────────────────────────────────────────────────────
+	$(PY) -m pytest tests/ -x -q --tb=short
 
 lint:
-	$(RUFF) check .
+	$(PY) -m ruff check .
+	$(PY) -m ruff format --check .
 
 format:
-	$(RUFF) format .
+	$(PY) -m ruff format .
+	$(PY) -m ruff check --fix .
 
-## ── Server ───────────────────────────────────────────────────────────────────
+dry-run:
+	$(PY) benchmark/run_benchmark.py --config configs/baseline.yaml --dry-run
+	$(PY) benchmark/run_benchmark.py --config configs/concurrency.yaml --dry-run
+	$(PY) benchmark/run_benchmark.py --config configs/context_length.yaml --dry-run
+	$(PY) benchmark/run_benchmark.py --config configs/precision.yaml --dry-run
+	$(PY) benchmark/run_benchmark.py --config configs/quantization.yaml --dry-run
 
 server:
 	bash server/launch_vllm.sh
 
-server-int8:
-	MODEL=facebook/opt-125m QUANTIZATION=bitsandbytes bash server/launch_vllm.sh
-
 server-cache:
 	ENABLE_PREFIX_CACHING=true bash server/launch_vllm.sh
 
-## ── Benchmarks ───────────────────────────────────────────────────────────────
-
 bench:
-	$(PYTHON) benchmark/run_benchmark.py --config configs/baseline.yaml
-
-bench-c4:
-	$(PYTHON) benchmark/run_benchmark.py --config configs/baseline.yaml --concurrency 4
-
-bench-c8:
-	$(PYTHON) benchmark/run_benchmark.py --config configs/baseline.yaml --concurrency 8
-
-## ── Experiments ──────────────────────────────────────────────────────────────
+	$(PY) benchmark/run_benchmark.py --config configs/baseline.yaml
 
 exp-concurrency:
-	$(PYTHON) experiments/concurrency.py --config configs/concurrency.yaml
+	$(PY) experiments/concurrency.py --config configs/concurrency.yaml
 
 exp-context:
-	$(PYTHON) experiments/context_length.py --config configs/context_length.yaml
+	$(PY) experiments/context_length.py --config configs/context_length.yaml
 
 exp-precision:
-	$(PYTHON) experiments/precision.py --config configs/precision.yaml --manage-server
+	$(PY) experiments/precision.py --config configs/precision.yaml --manage-server
 
 exp-quantization:
-	$(PYTHON) experiments/quantization.py --config configs/quantization.yaml
+	$(PY) experiments/quantization.py --config configs/quantization.yaml
 
 exp-caching:
-	$(PYTHON) experiments/caching.py --manage-server
+	$(PY) experiments/caching.py --manage-server
 
 all-exps: exp-concurrency exp-context exp-precision exp-quantization exp-caching
-	@echo "\n✅  All experiments complete."
-
-## ── Analysis ─────────────────────────────────────────────────────────────────
 
 analyze:
-	$(PYTHON) analysis/analyze_results.py
+	$(PY) analysis/analyze_results.py
 
 plot:
-	$(PYTHON) analysis/plot_results.py
-
-## ── Cleanup ──────────────────────────────────────────────────────────────────
+	$(PY) analysis/plot_results.py
 
 clean:
 	find . -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
 	find . -name "*.pyc" -delete 2>/dev/null || true
 	rm -rf .pytest_cache .ruff_cache dist *.egg-info
 
-## ── Help ─────────────────────────────────────────────────────────────────────
-
 help:
-	@echo "LLM Inference Benchmark — available targets:"
-	@echo ""
-	@echo "  make install         Install all dependencies"
-	@echo "  make test            Run unit tests (no GPU required)"
-	@echo "  make lint            Run ruff linter"
-	@echo "  make format          Auto-format code"
-	@echo ""
-	@echo "  make server          Start vLLM server (default model)"
-	@echo "  make bench           Run baseline benchmark"
-	@echo ""
-	@echo "  make exp-concurrency Run concurrency sweep experiment"
-	@echo "  make exp-context     Run context length sweep"
-	@echo "  make exp-precision   Run FP32/FP16/BF16 comparison"
-	@echo "  make exp-quantization Run quantization comparison"
-	@echo "  make exp-caching     Run prefix caching experiment"
-	@echo "  make all-exps        Run all 5 experiments"
-	@echo ""
-	@echo "  make analyze         Aggregate results into CSV"
-	@echo "  make plot            Generate plots from CSV"
-	@echo "  make clean           Remove build artifacts"
+	@echo "LLM inference benchmark targets:"
+	@echo "  make install       CPU client, tests, and linter"
+	@echo "  make install-gpu   Print the optional GPU install commands"
+	@echo "  make test          Unit tests, no GPU"
+	@echo "  make lint          Ruff"
+	@echo "  make dry-run       Validate every shipped config"
+	@echo "  make server        Start vLLM (GPU required)"
+	@echo "  make bench         Baseline benchmark against a running server"
+	@echo "  make analyze       Aggregate results/raw into CSV"
+	@echo "  make plot          Plot processed CSV files"

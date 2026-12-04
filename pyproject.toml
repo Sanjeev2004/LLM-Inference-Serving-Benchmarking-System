@@ -1,41 +1,38 @@
 [build-system]
-requires = ["setuptools>=72", "wheel"]
-build-backend = "setuptools.backends.legacy:build"
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
 
 [project]
 name = "llm-inference-benchmark"
 version = "0.1.0"
-description = "Production-quality LLM inference & serving benchmarking system."
+description = "Local framework for benchmarking a vLLM inference server."
 readme = "README.md"
-requires-python = ">=3.11"
-license = { text = "MIT" }
-authors = [{ name = "Sanjeev" }]
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Sanjeev Kumar" }]
 keywords = ["llm", "inference", "benchmarking", "vllm", "gpu", "latency", "throughput"]
 
 dependencies = [
-  "httpx[http2]>=0.27.0",
-  "aiohttp>=3.10.0",
-  "pandas>=2.2.0",
-  "numpy>=1.26.0",
-  "pydantic>=2.8.0",
-  "pyyaml>=6.0.2",
-  "pyarrow>=16.0.0",
-  "matplotlib>=3.9.0",
-  "seaborn>=0.13.0",
-  "pynvml>=11.5.0",
-  "psutil>=6.0.0",
-  "rich>=13.7.0",
-  "typer>=0.12.0",
-  "python-dotenv>=1.0.0",
+  "httpx==0.29.0",
+  "pandas==3.1.2",
+  "numpy==2.5.5",
+  "pydantic==2.14.4",
+  "pyyaml==6.0.4",
+  "matplotlib==3.11.2",
+  "nvidia-ml-py==13.615.71",
+  "rich==15.0.0",
+  "typer==0.29.3",
+  "python-dotenv==1.2.4",
 ]
 
 [project.optional-dependencies]
 dev = [
-  "pytest>=8.3.0",
-  "pytest-asyncio>=0.23.0",
-  "pytest-mock>=3.14.0",
-  "respx>=0.21.0",
-  "ruff>=0.5.0",
+  "pytest==9.2.0",
+  "pytest-asyncio==1.5.0",
+  "pytest-mock==3.17.0",
+  "respx==0.23.1",
+  "ruff==0.17.6",
 ]
 
 [project.scripts]
@@ -47,11 +44,14 @@ include = ["benchmark*", "profiling*", "experiments*", "analysis*", "server*"]
 
 [tool.ruff]
 line-length = 100
-target-version = "py311"
+target-version = "py310"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
-ignore = ["E501"]
+# B008: Typer options are evaluated in parameter defaults by design.
+# UP017: datetime.UTC needs Python 3.11; timezone.utc keeps the Docker
+# base image (Python 3.10) and local 3.10 installs working.
+ignore = ["E501", "B008", "UP017"]
 
 [tool.ruff.format]
 quote-style = "double"
@@ -59,6 +59,6 @@ indent-style = "space"
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
-log_cli = true
-log_cli_level = "INFO"
+log_cli = false

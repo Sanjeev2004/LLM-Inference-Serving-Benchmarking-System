@@ -1,2 +1,2 @@
-﻿# tests package
+# tests package
 

@@ -20,15 +20,14 @@ import subprocess
 import sys
 import warnings
 from pathlib import Path
-from typing import Optional
 
 import yaml
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-
 # ---------------------------------------------------------------------------
 # Pydantic config model
 # ---------------------------------------------------------------------------
+
 
 class ServerConfig(BaseModel):
     """
@@ -66,7 +65,7 @@ class ServerConfig(BaseModel):
     )
 
     # Quantization
-    quantization: Optional[str] = Field(
+    quantization: str | None = Field(
         default=None,
         description="Quantization method: 'awq', 'gptq', 'bitsandbytes', or None.",
     )
@@ -102,7 +101,7 @@ class ServerConfig(BaseModel):
 
     @field_validator("quantization")
     @classmethod
-    def validate_quantization(cls, v: Optional[str]) -> Optional[str]:
+    def validate_quantization(cls, v: str | None) -> str | None:
         if v is None:
             return v
         allowed = {"awq", "gptq", "bitsandbytes", "squeezellm"}
@@ -111,7 +110,7 @@ class ServerConfig(BaseModel):
         return v.lower()
 
     @model_validator(mode="after")
-    def check_bf16_with_dtype(self) -> "ServerConfig":
+    def check_bf16_with_dtype(self) -> ServerConfig:
         """Warn (don't error) if bfloat16 is requested — hardware check happens at runtime."""
         if self.dtype == "bfloat16":
             warnings.warn(
@@ -127,7 +126,7 @@ class ServerConfig(BaseModel):
     # ---------------------------------------------------------------------------
 
     @classmethod
-    def from_yaml(cls, path: str | Path) -> "ServerConfig":
+    def from_yaml(cls, path: str | Path) -> ServerConfig:
         """Load a ServerConfig from a YAML file."""
         with open(path) as f:
             data = yaml.safe_load(f)
@@ -137,7 +136,7 @@ class ServerConfig(BaseModel):
         return cls(**server_data)
 
     @classmethod
-    def from_dict(cls, d: dict) -> "ServerConfig":
+    def from_dict(cls, d: dict) -> ServerConfig:
         """Build from a plain dict (e.g. from experiment runner)."""
         field_names = set(cls.model_fields.keys())
         return cls(**{k: v for k, v in d.items() if k in field_names})
@@ -155,12 +154,18 @@ class ServerConfig(BaseModel):
         the command readable.
         """
         args: list[str] = [
-            "--model", self.model,
-            "--dtype", self.dtype,
-            "--max-model-len", str(self.max_model_len),
-            "--gpu-memory-utilization", str(self.gpu_memory_utilization),
-            "--host", self.host,
-            "--port", str(self.port),
+            "--model",
+            self.model,
+            "--dtype",
+            self.dtype,
+            "--max-model-len",
+            str(self.max_model_len),
+            "--gpu-memory-utilization",
+            str(self.gpu_memory_utilization),
+            "--host",
+            self.host,
+            "--port",
+            str(self.port),
         ]
 
         if self.tensor_parallel_size > 1:
@@ -208,6 +213,7 @@ class ServerConfig(BaseModel):
 # ---------------------------------------------------------------------------
 # GPU capability helpers
 # ---------------------------------------------------------------------------
+
 
 def get_gpu_compute_capability() -> tuple[int, int] | None:
     """
@@ -277,9 +283,7 @@ def get_environment_info() -> dict:
     info["vllm_version"] = ".".join(str(x) for x in vllm_ver) if vllm_ver else "not installed"
 
     try:
-        result = subprocess.run(
-            ["nvcc", "--version"], capture_output=True, text=True, timeout=5
-        )
+        result = subprocess.run(["nvcc", "--version"], capture_output=True, text=True, timeout=5)
         # Extract version line
         for line in result.stdout.splitlines():
             if "release" in line.lower():

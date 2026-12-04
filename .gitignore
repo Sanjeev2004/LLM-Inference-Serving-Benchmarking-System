@@ -20,9 +20,10 @@ htmlcov/
 venv/
 env/
 
-# Secrets
+# Secrets. .env.example is the committed template.
 .env
 *.env
+!.env.example
 
 # OS
 .DS_Store
@@ -37,6 +38,8 @@ results/raw/*.json
 results/raw/*.csv
 results/processed/*.json
 results/processed/*.csv
+results/plots/*.png
+results/plots/*.pdf
 
 # Model weights (never commit)
 *.bin

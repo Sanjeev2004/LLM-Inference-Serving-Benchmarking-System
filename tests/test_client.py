@@ -18,10 +18,7 @@ Tests verify:
 
 from __future__ import annotations
 
-import asyncio
 import json
-import time
-from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
@@ -30,13 +27,12 @@ import respx
 from benchmark.client import BenchmarkClient, _parse_sse_line
 from benchmark.workload import BenchmarkRequest
 
-
 # ---------------------------------------------------------------------------
 # SSE parsing unit tests
 # ---------------------------------------------------------------------------
 
-class TestParseSseLine:
 
+class TestParseSseLine:
     def test_data_line_parsed(self):
         line = 'data: {"choices": [{"text": "hello"}]}'
         result = _parse_sse_line(line)
@@ -64,6 +60,7 @@ class TestParseSseLine:
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
 
 def _make_sse_stream(tokens: list[str]) -> str:
     """Build an SSE response body from a list of token strings."""
@@ -95,8 +92,8 @@ def _make_request(
 # BenchmarkClient tests (with mocked HTTP)
 # ---------------------------------------------------------------------------
 
-class TestBenchmarkClient:
 
+class TestBenchmarkClient:
     @pytest.mark.asyncio
     async def test_successful_streaming_request(self):
         """
@@ -156,6 +153,7 @@ class TestBenchmarkClient:
         If the server sends empty text chunks before a real token,
         t_first_token should only be set on the first non-empty chunk.
         """
+
         # First chunk is empty, second has actual text
         def _chunk(text):
             return {"choices": [{"text": text, "finish_reason": None}]}
@@ -256,3 +254,77 @@ class TestBenchmarkClient:
             client = BenchmarkClient("http://localhost:9999")
             result = await client.health_check("http://localhost:9999")
         assert result is False
+
+    @pytest.mark.asyncio
+    async def test_payload_sends_model_temperature_and_usage_flag(self):
+        sse_body = _make_sse_stream(["a"])
+        with respx.mock:
+            route = respx.post("http://localhost:8000/v1/completions").mock(
+                return_value=httpx.Response(
+                    200,
+                    text=sse_body,
+                    headers={"content-type": "text/event-stream"},
+                )
+            )
+            client = BenchmarkClient(
+                "http://localhost:8000",
+                model="facebook/opt-125m",
+                temperature=0.0,
+            )
+            await client.run([_make_request()])
+
+        body = json.loads(route.calls[0].request.content)
+        assert body["model"] == "facebook/opt-125m"
+        assert body["temperature"] == 0.0
+        assert body["stream_options"]["include_usage"] is True
+
+    @pytest.mark.asyncio
+    async def test_usage_chunk_overrides_chunk_count(self):
+        """An empty-choices usage chunk must not be skipped."""
+
+        def _chunk(text):
+            return {"choices": [{"text": text, "finish_reason": None}]}
+
+        usage = {
+            "choices": [],
+            "usage": {"prompt_tokens": 12, "completion_tokens": 7},
+        }
+        sse_body = "\n".join(
+            [
+                f"data: {json.dumps(_chunk('hello'))}",
+                "",
+                f"data: {json.dumps(usage)}",
+                "",
+                "data: [DONE]",
+                "",
+            ]
+        )
+        with respx.mock:
+            respx.post("http://localhost:8000/v1/completions").mock(
+                return_value=httpx.Response(
+                    200,
+                    text=sse_body,
+                    headers={"content-type": "text/event-stream"},
+                )
+            )
+            client = BenchmarkClient("http://localhost:8000", concurrency=1, timeout=10.0)
+            results, _ = await client.run([_make_request()])
+
+        result = results[0]
+        assert result.success is True
+        assert result.n_output_tokens == 7
+        assert result.n_prompt_tokens == 12
+
+    @pytest.mark.asyncio
+    async def test_timeout_is_flagged(self):
+        with respx.mock:
+            respx.post("http://localhost:8000/v1/completions").mock(
+                side_effect=httpx.ReadTimeout("read timed out")
+            )
+            client = BenchmarkClient("http://localhost:8000", concurrency=1, timeout=1.0)
+            results, _ = await client.run([_make_request()])
+
+        result = results[0]
+        assert result.success is False
+        assert result.timed_out is True
+        assert result.error_message is not None
